@@ -34,6 +34,11 @@ body{margin:0;min-height:100vh;background:radial-gradient(1200px 700px at 85% 11
 .lt-stage canvas{width:100%;height:100%;display:block}
 .wr-box{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin-top:10px}.wr-bk{font-weight:700;font-size:12px;color:#FF8B52;margin-bottom:6px}.wr-video{width:100%;max-width:300px;border-radius:14px;display:block;margin:6px 0}.wr-btn{appearance:none;border:0;background:var(--or);color:#fff;font:700 14px Manrope;padding:10px 16px;border-radius:12px;text-decoration:none;display:inline-block}.wr-meta{font-size:12px;color:var(--mut)}
 .lt-foot{max-width:1100px;margin:0 auto;padding:0 16px 30px;font-size:11.5px;color:#6F77A8}
+.em-box{margin-top:14px;background:rgba(0,0,0,.2);border:1px solid var(--bd);border-radius:14px;padding:12px 14px}.em-k{font-weight:800;font-size:13px;color:#FF8B52;margin-bottom:8px}
+.em-box label{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--mut);margin-bottom:10px}
+.em-box input,.em-box textarea{border-radius:11px;border:1px solid var(--bd);background:rgba(0,0,0,.25);color:var(--tx);padding:9px 12px;font:500 14px Manrope,Arial;width:100%}
+.em-bts{display:flex;flex-wrap:wrap;gap:8px}.em-bts button{appearance:none;border:1px solid var(--bd);background:rgba(255,255,255,.06);color:var(--tx);font:700 13px Manrope,Arial;padding:10px 14px;border-radius:12px;cursor:pointer}.em-bts button:first-child{background:var(--or);border-color:transparent;color:#fff}
+.em-st,.em-av{font-size:12px;color:var(--mut);margin:8px 0 0}.em-av{color:#FFD166}
 </style>
 </head>
 <body>
@@ -956,6 +961,95 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
     }
     return mestre;
   }
+  /* ---------- enviar por e-mail (Outlook) ----------
+     Navegador não consegue anexar arquivo por "mailto:". Então a ferramenta monta um .eml com o vídeo
+     anexado e o cabeçalho "X-Unsent: 1": aberto no Outlook (área de trabalho), ele vira um e-mail novo,
+     com destinatário, assunto, texto e anexo prontos, só faltando clicar em Enviar. */
+  var ULTIMO = null;
+  function b64Bytes(u8) {
+    var out = [], passo = 57 * 600;
+    for (var i = 0; i < u8.length; i += passo) {
+      var s = "", fim = Math.min(u8.length, i + passo);
+      for (var j = i; j < fim; j += 8192) s += String.fromCharCode.apply(null, u8.subarray(j, Math.min(fim, j + 8192)));
+      var b = btoa(s);
+      for (var k = 0; k < b.length; k += 76) out.push(b.slice(k, k + 76));
+    }
+    return out.join("\r\n");
+  }
+  function b64Texto(t) { return b64Bytes(new TextEncoder().encode(t)); }
+  function cabecalho(t) { return "=?UTF-8?B?" + btoa(String.fromCharCode.apply(null, new TextEncoder().encode(t))) + "?="; }
+  function textoEmail() {
+    var n = (W.nome || "").trim().split(" ")[0], ass = (W.assessor || "").trim();
+    return (n ? "Olá, " + n + "!" : "Olá!") + "\n\nSegue a sua retrospectiva de " + (W.A.anoRef || "") + ": um resumo em vídeo de como a sua carteira foi no ano e do que dá para buscar em " + W.anoAlvo + ".\n\nQualquer dúvida, estou à disposição." + (ass ? "\n\n" + ass : "");
+  }
+  function montarEml(para, assunto, corpo, blob, nome) {
+    return blob.arrayBuffer().then(function (buf) {
+      var limite = "rtv_" + Math.random().toString(36).slice(2), tipo = blob.type || "application/octet-stream";
+      var html = '<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5">' + corpo.split("\n").map(function (l) { return l ? esc(l) : "&nbsp;"; }).join("<br>") + "</div>";
+      var partes = [
+        "To: " + para,
+        "Subject: " + cabecalho(assunto),
+        "X-Unsent: 1",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/mixed; boundary="' + limite + '"',
+        "",
+        "--" + limite,
+        "Content-Type: text/html; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        b64Texto(html),
+        "--" + limite,
+        "Content-Type: " + tipo + '; name="' + nome + '"',
+        'Content-Disposition: attachment; filename="' + nome + '"',
+        "Content-Transfer-Encoding: base64",
+        "",
+        b64Bytes(new Uint8Array(buf)),
+        "--" + limite + "--",
+        "",
+      ];
+      return new Blob([partes.join("\r\n")], { type: "message/rfc822" });
+    });
+  }
+  function caixaEmail(cls) {
+    if (!ULTIMO) return "";
+    var mb = ULTIMO.blob.size / 1048576;
+    return '<div class="' + cls + '"><div class="em-k">Enviar por e-mail (Outlook)</div>' +
+      '<label>Para<input id="emPara" type="email" placeholder="email@exemplo.com"></label>' +
+      '<label>Assunto<input id="emAssunto" value="' + esc("Sua retrospectiva " + (W.A.anoRef || "") + (W.nome ? " · " + W.nome.trim().split(" ")[0] : "")) + '"></label>' +
+      '<label>Texto<textarea id="emTexto" rows="6">' + esc(textoEmail()) + "</textarea></label>" +
+      (mb > 10 ? '<p class="em-av">O anexo tem ' + mb.toFixed(1).replace(".", ",") + " MB. Muitos e-mails corporativos barram acima de 10 MB: se voltar, gere o MP4 leve ou o GIF.</p>" : "") +
+      '<div class="em-bts"><button type="button" id="emOutlook">Abrir no Outlook com o anexo</button><button type="button" id="emSem">Só abrir o e-mail (anexo à mão)</button>' + (navigator.canShare ? '<button type="button" id="emShare">Compartilhar…</button>' : "") + "</div>" +
+      '<p class="em-st" id="emSt">"Abrir no Outlook" baixa um arquivo .eml: clique nele na barra de downloads e o Outlook abre um e-mail novo, já com o vídeo anexado. Confira e clique em Enviar.</p></div>';
+  }
+  function ligarEmail() {
+    if (!ULTIMO || !$("emOutlook")) return;
+    var st = $("emSt");
+    function dados() {
+      var para = ($("emPara").value || "").trim();
+      if (para && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(para.split(/[;,]/)[0].trim())) { st.textContent = "Confira o e-mail do destinatário."; return null; }
+      return { para: para, assunto: $("emAssunto").value || "", corpo: $("emTexto").value || "" };
+    }
+    $("emOutlook").addEventListener("click", function () {
+      var d = dados(); if (!d) return;
+      st.textContent = "Montando o e-mail com o anexo…";
+      montarEml(d.para, d.assunto, d.corpo, ULTIMO.blob, ULTIMO.nome).then(function (eml) {
+        var a = document.createElement("a"), url = URL.createObjectURL(eml);
+        a.href = url; a.download = ULTIMO.nome.replace(/\.[a-z0-9]+$/i, "") + ".eml"; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+        st.textContent = "Pronto: abra o arquivo .eml que baixou (barra de downloads). O Outlook abre o e-mail com o vídeo anexado" + (d.para ? " para " + d.para : "") + ". Se abrir em outro programa, clique com o botão direito no .eml → Abrir com → Outlook.";
+      }).catch(function (e) { st.textContent = "Não consegui montar o e-mail (" + (e && e.message || e) + ")."; });
+    });
+    $("emSem").addEventListener("click", function () {
+      var d = dados(); if (!d) return;
+      location.href = "mailto:" + encodeURIComponent(d.para).replace(/%40/g, "@") + "?subject=" + encodeURIComponent(d.assunto) + "&body=" + encodeURIComponent(d.corpo + "\n\n(anexe o vídeo que você baixou)");
+      st.textContent = "Abri o e-mail no seu programa de e-mail. Anexe o arquivo baixado antes de enviar.";
+    });
+    if ($("emShare")) $("emShare").addEventListener("click", function () {
+      var f = new File([ULTIMO.blob], ULTIMO.nome, { type: ULTIMO.blob.type });
+      if (!navigator.canShare({ files: [f] })) { st.textContent = "Este computador não compartilha esse tipo de arquivo. Use o botão do Outlook."; return; }
+      navigator.share({ files: [f], title: $("emAssunto").value, text: $("emTexto").value }).catch(function () {});
+    });
+  }
   /* ---------- tela ---------- */
   var W = null, $ = function (id) { return document.getElementById(id); }, TOCANDO = null;
   function esc(t) { return String(t == null ? "" : t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
@@ -1198,7 +1292,9 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
   function midia(url, ext, cls) { return ext === "gif" ? '<img src="' + url + '" class="' + cls + '" alt="GIF da retrospectiva">' : '<video src="' + url + '" controls playsinline class="' + cls + '"></video>'; }
   function mostrar(blob, ext, rapido) {
     var url = URL.createObjectURL(blob), nome = "Retrospectiva_" + ((W.nome || "cliente").split(" ")[0]) + "_" + W.A.anoRef + "." + ext;
-    $("wrRes").innerHTML = '<div class="wr-box"><div class="wr-bk">Vídeo pronto · ' + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB</div>" + midia(url, ext, "wr-video") + '<a class="wr-btn pri" href="' + url + '" download="' + nome + '">Baixar ' + ext.toUpperCase() + "</a></div>";
+    ULTIMO = { blob: blob, nome: nome };
+    $("wrRes").innerHTML = '<div class="wr-box"><div class="wr-bk">Vídeo pronto · ' + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB</div>" + midia(url, ext, "wr-video") + '<a class="wr-btn pri" href="' + url + '" download="' + nome + '">Baixar ' + ext.toUpperCase() + "</a></div>" + caixaEmail("em-box");
+    ligarEmail();
   }
   function mimeVideo() {
     var op = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4;codecs=avc1,mp4a", "video/mp4;codecs=avc1,opus", "video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm"];
@@ -1224,7 +1320,9 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
       rec.onstop = function () {
         var tipo = mime.split(";")[0], blob = new Blob(pedacos, { type: tipo }), url = URL.createObjectURL(blob), ext = /mp4/.test(tipo) ? "mp4" : "webm";
         var nome = "Retrospectiva_" + ((W.nome || "cliente").split(" ")[0]) + "_" + W.A.anoRef + "." + ext;
-        $("wrRes").innerHTML = '<div class="wr-box"><div class="wr-bk">Vídeo pronto · ' + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB</div>" + midia(url, ext, "wr-video") + '<a class="wr-btn pri" href="' + url + '" download="' + nome + '">Baixar ' + ext.toUpperCase() + "</a>" + (ext === "webm" ? '<p class="wr-meta">Este navegador só gravou em WebM; o WhatsApp prefere MP4. No Chrome atualizado sai em MP4.</p>' : !/avc1/.test(mime) ? '<p class="wr-meta">Se o WhatsApp recusar o arquivo, atualize o Chrome e gere de novo (o ideal é MP4 H.264).</p>' : "") + "</div>";
+    ULTIMO = { blob: blob, nome: nome };
+        $("wrRes").innerHTML = '<div class="wr-box"><div class="wr-bk">Vídeo pronto · ' + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB</div>" + midia(url, ext, "wr-video") + '<a class="wr-btn pri" href="' + url + '" download="' + nome + '">Baixar ' + ext.toUpperCase() + "</a>" + (ext === "webm" ? '<p class="wr-meta">Este navegador só gravou em WebM; o WhatsApp prefere MP4. No Chrome atualizado sai em MP4.</p>' : !/avc1/.test(mime) ? '<p class="wr-meta">Se o WhatsApp recusar o arquivo, atualize o Chrome e gere de novo (o ideal é MP4 H.264).</p>' : "") + "</div>" + caixaEmail("em-box");
+    ligarEmail();
         $("wrStatus").textContent = "Vídeo gerado. Confira a prévia abaixo e baixe.";
       };
       rec.start(500);
@@ -1266,6 +1364,10 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
       "#tool-workspace .wr-tx{width:100%;box-sizing:border-box;border-radius:8px;padding:6px 9px;font-size:12.5px;font-family:inherit;margin-bottom:4px;resize:vertical}",
       "#tool-workspace .wr-btn{appearance:none;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.05);color:inherit;font-weight:700;font-size:13px;font-family:inherit;padding:10px 16px;border-radius:12px;cursor:pointer;text-decoration:none;display:inline-block;margin-top:6px}#tool-workspace .wr-btn.pri{background:var(--s-orange,#F26522);border-color:transparent;color:#fff}",
       ".wr-main{display:flex;flex-direction:column;align-items:center}.wr-stage{width:min(420px,100%);aspect-ratio:9/16;border-radius:22px;overflow:hidden;box-shadow:0 18px 60px rgba(0,0,0,.45)}.wr-stage canvas{width:100%;height:100%;display:block}",
+      ".em-box{margin-top:12px;background:var(--s-panel,rgba(16,15,44,.6));border:1px solid var(--s-border,rgba(218,212,255,.17));border-radius:16px;padding:12px 14px;text-align:left;width:min(520px,100%)}.em-k{font-weight:700;font-size:10.5px;font-family:var(--s-mono,monospace);letter-spacing:.14em;text-transform:uppercase;color:var(--s-orange,#ff621d);margin-bottom:8px}",
+      ".em-box label{display:flex;flex-direction:column;gap:4px;font-size:11px;opacity:.9;margin-bottom:8px}#tool-workspace .em-box input,#tool-workspace .em-box textarea{border-radius:10px;padding:8px 10px;font-size:13px;font-family:inherit;width:100%;box-sizing:border-box}",
+      ".em-bts{display:flex;flex-wrap:wrap;gap:6px}#tool-workspace .em-bts button{appearance:none;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.05);color:inherit;font-weight:700;font-size:12.5px;font-family:inherit;padding:9px 13px;border-radius:11px;cursor:pointer}#tool-workspace .em-bts button:first-child{background:var(--s-orange,#F26522);border-color:transparent;color:#fff}",
+      ".em-st,.em-av{font-size:11.5px;opacity:.7;margin:8px 0 0}.em-av{color:#FFD166;opacity:1}",
       ".wr-ctl{display:flex;gap:10px;margin-top:12px}.wr-video{width:min(320px,100%);border-radius:16px;display:block;margin:6px 0 8px}",
     ].join("\n");
     document.head.appendChild(st);
@@ -1310,7 +1412,9 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
   }
   function mostrar(blob, ext) {
     var url = URL.createObjectURL(blob), nome = "Retrospectiva_" + ((W.nome || "cliente").split(" ")[0]) + "_" + W.A.anoRef + "." + ext;
-    $("wrRes").innerHTML = midia(url, ext, "lt-video") + '<a class="lt-btn pri" href="' + url + '" download="' + nome + '">Baixar ' + ext.toUpperCase() + " · " + (blob.size / 1048576).toFixed(0) + " MB</a>";
+    ULTIMO = { blob: blob, nome: nome };
+    $("wrRes").innerHTML = midia(url, ext, "lt-video") + '<a class="lt-btn pri" href="' + url + '" download="' + nome + '">Baixar ' + ext.toUpperCase() + " · " + (blob.size / 1048576).toFixed(0) + " MB</a>" + caixaEmail("em-box");
+    ligarEmail();
   }
   function iniciarSite() {
     var raiz = document.getElementById("wrApp");
