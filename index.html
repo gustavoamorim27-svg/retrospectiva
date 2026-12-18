@@ -1253,39 +1253,60 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
       });
     });
   }
-  /* ---------- GIF (sem som), para quando o WhatsApp não aceita o vídeo ---------- */
+  /* ---------- GIF (sem som), para quando o WhatsApp não aceita o vídeo ----------
+     Qualidade: 360x640 (1/3 exato do vídeo, redução em 2 passos), 8 fps, paleta própria de 256 cores por quadro
+     e só os pixels que mudaram (o resto fica transparente); quadros repetidos viram um quadro mais longo. */
   function gerarGif() {
     if (GERANDO || TOCANDO) return;
     var bt = $("wrGif"), txt = bt.textContent, st = $("wrStatus");
     GERANDO = true; bt.disabled = true;
     var fim = function (msg) { GERANDO = false; bt.disabled = false; bt.textContent = txt; if (msg) st.textContent = msg; };
-    var L = cenasAtivas(), tl = linhaDoTempo(L), dur = tl[tl.length - 1].b, fps = 6, N = Math.ceil(dur * fps), gw = 270, gh = 480;
+    var L = cenasAtivas(), tl = linhaDoTempo(L), dur = tl[tl.length - 1].b, fps = 8, N = Math.ceil(dur * fps), gw = 360, gh = 640, np = gw * gh;
     var cv = document.createElement("canvas"); cv.width = VW; cv.height = VH;
-    var ctx = cv.getContext("2d"), pq = document.createElement("canvas"); pq.width = gw; pq.height = gh;
+    var ctx = cv.getContext("2d"), meio = document.createElement("canvas"); meio.width = VW / 2; meio.height = VH / 2;
+    var mctx = meio.getContext("2d"), pq = document.createElement("canvas"); pq.width = gw; pq.height = gh;
     var pctx = pq.getContext("2d", { willReadFrequently: true });
-    function quadroPeq(t) { desenhar(ctx, W, L, tl, Math.min(dur - 0.001, t)); pctx.drawImage(cv, 0, 0, gw, gh); return pctx.getImageData(0, 0, gw, gh).data; }
-    try {
-      var amostras = [], na = Math.min(16, tl.length * 2);
-      for (var i = 0; i < na; i++) { var x = tl[Math.floor(i / 2)]; amostras.push(quadroPeq(x.a + (x.b - x.a) * (i % 2 ? 0.85 : 0.45))); }
-      var junta = new Uint8Array(amostras.length * gw * gh * 4);
-      amostras.forEach(function (a, j) { junta.set(a, j * gw * gh * 4); });
-      var paleta = GIFENC.quantize(junta, 128), gif = GIFENC.GIFEncoder(), k = 0;
-    } catch (e) { return fim("Não consegui gerar o GIF (" + (e && e.message || e) + ")."); }
-    st.textContent = "Gerando o GIF (sem som)…";
+    mctx.imageSmoothingEnabled = pctx.imageSmoothingEnabled = true; mctx.imageSmoothingQuality = pctx.imageSmoothingQuality = "high";
+    function quadroPeq(t) {
+      desenhar(ctx, W, L, tl, Math.min(dur - 0.001, t));
+      mctx.drawImage(cv, 0, 0, meio.width, meio.height); pctx.drawImage(meio, 0, 0, gw, gh);
+      return pctx.getImageData(0, 0, gw, gh).data;
+    }
+    var gif, k = 0, tela = new Uint8ClampedArray(np * 4), pend = null, msq = Math.round(1000 / fps), LIM = 16;
+    function grava(p) { gif.writeFrame(p.idx, gw, gh, p.op); }
+    try { gif = GIFENC.GIFEncoder(); } catch (e) { return fim("Não consegui gerar o GIF (" + (e && e.message || e) + ")."); }
+    st.textContent = "Gerando o GIF em alta (360 × 640, sem som)…";
     (function passo() {
       try {
-        var lote = 0;
-        while (k < N && lote < 4) {
-          var px = quadroPeq(k / fps), idx = GIFENC.applyPalette(px, paleta);
-          gif.writeFrame(idx, gw, gh, k === 0 ? { palette: paleta, delay: Math.round(1000 / fps), repeat: 0 } : { delay: Math.round(1000 / fps) });
-          k++; lote++;
+        var t0 = performance.now();
+        while (k < N && performance.now() - t0 < 120) {
+          var px = quadroPeq(k / fps), muda = new Uint8Array(np), nm = 0, i, j;
+          if (k === 0) { muda.fill(1); nm = np; }
+          else for (i = 0, j = 0; i < np; i++, j += 4) {
+            if (Math.abs(px[j] - tela[j]) + Math.abs(px[j + 1] - tela[j + 1]) + Math.abs(px[j + 2] - tela[j + 2]) > LIM) { muda[i] = 1; nm++; }
+          }
+          if (nm === 0 && pend) { pend.op.delay += msq; k++; continue; }
+          var amostra = new Uint8Array(nm * 4);
+          for (i = 0, j = 0; i < np; i++) if (muda[i]) { amostra[j] = px[i * 4]; amostra[j + 1] = px[i * 4 + 1]; amostra[j + 2] = px[i * 4 + 2]; amostra[j + 3] = 255; j += 4; }
+          var pal = GIFENC.quantize(amostra, k === 0 ? 256 : 255);
+          var idx = GIFENC.applyPalette(px, pal), op;
+          for (i = 0; i < np; i++) {
+            if (muda[i]) { var c = pal[idx[i]]; tela[i * 4] = c[0]; tela[i * 4 + 1] = c[1]; tela[i * 4 + 2] = c[2]; }
+            else idx[i] = 255;
+          }
+          while (pal.length < 256) pal.push([0, 0, 0]);
+          op = k === 0 ? { palette: pal, delay: msq, repeat: 0, dispose: 1 } : { palette: pal, delay: msq, transparent: true, transparentIndex: 255, dispose: 1 };
+          if (pend) grava(pend);
+          pend = { idx: idx, op: op };
+          k++;
         }
         bt.textContent = "GIF " + Math.round(k / N * 100) + "%…";
         if (k < N) return setTimeout(passo, 0);
+        if (pend) grava(pend);
         gif.finish();
         var blob = new Blob([gif.bytes()], { type: "image/gif" });
         mostrar(blob, "gif");
-        fim("GIF pronto: " + gw + " × " + gh + ", " + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB, sem som." + (blob.size > 5 * 1048576 ? " Acima de 5 MB o WhatsApp costuma mandar como foto parada: tire cenas e gere de novo." : " No celular, envie pelo clipe → Galeria; colar ou mandar como documento vira foto ou arquivo."));
+        fim("GIF pronto: " + gw + " × " + gh + ", " + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB, sem som." + (blob.size > 8 * 1048576 ? " Ficou pesado: se o WhatsApp mandar como foto parada, tire cenas e gere de novo." : " No celular, envie pelo clipe → Galeria; colar ou mandar como documento vira foto ou arquivo."));
       } catch (e) { console.error(e); fim("Não consegui gerar o GIF (" + (e && e.message || e) + ")."); }
     })();
   }
