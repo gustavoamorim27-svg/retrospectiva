@@ -38,7 +38,7 @@ body{margin:0;min-height:100vh;background:radial-gradient(1200px 700px at 85% 11
 .em-box label{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--mut);margin-bottom:10px}
 .em-box input,.em-box textarea{border-radius:11px;border:1px solid var(--bd);background:rgba(0,0,0,.25);color:var(--tx);padding:9px 12px;font:500 14px Manrope,Arial;width:100%}
 .em-bts{display:flex;flex-wrap:wrap;gap:8px}.em-bts button{appearance:none;border:1px solid var(--bd);background:rgba(255,255,255,.06);color:var(--tx);font:700 13px Manrope,Arial;padding:10px 14px;border-radius:12px;cursor:pointer}.em-bts button:first-child{background:var(--or);border-color:transparent;color:#fff}
-.em-st,.em-av{font-size:12px;color:var(--mut);margin:8px 0 0}.em-av{color:#FFD166}
+.em-box label.em-zip{flex-direction:row;align-items:flex-start;gap:8px;line-height:1.4}.em-box label.em-zip input{width:16px;height:16px;padding:0;margin:1px 0 0;flex:none;accent-color:#FF621D}.em-st,.em-av{font-size:12px;color:var(--mut);margin:8px 0 0}.em-av{color:#FFD166}
 </style>
 </head>
 <body>
@@ -1010,15 +1010,56 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
       return new Blob([partes.join("\r\n")], { type: "message/rfc822" });
     });
   }
+  /* ---------- .zip com uma pasta dentro (sem compressão), para filtros que barram .mp4/.gif soltos ---------- */
+  var CRC_T = null;
+  function crc32(u8) {
+    if (!CRC_T) { CRC_T = new Uint32Array(256); for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; CRC_T[n] = c >>> 0; } }
+    var crc = 0xffffffff;
+    for (var i = 0; i < u8.length; i++) crc = CRC_T[(crc ^ u8[i]) & 255] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+  function montarZip(blob, nome) {
+    var pasta = nome.replace(/\.[a-z0-9]+$/i, "") + "/";
+    return blob.arrayBuffer().then(function (buf) {
+      var dados = new Uint8Array(buf), te = new TextEncoder(), d = new Date();
+      var hora = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dia = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+      var itens = [{ nome: te.encode(pasta), dados: new Uint8Array(0), crc: 0, dir: true }, { nome: te.encode(pasta + nome), dados: dados, crc: crc32(dados), dir: false }];
+      var partes = [], central = [], pos = 0;
+      itens.forEach(function (it) {
+        var h = new DataView(new ArrayBuffer(30));
+        h.setUint32(0, 0x04034b50, true); h.setUint16(4, 10, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+        h.setUint16(10, hora, true); h.setUint16(12, dia, true); h.setUint32(14, it.crc, true);
+        h.setUint32(18, it.dados.length, true); h.setUint32(22, it.dados.length, true); h.setUint16(26, it.nome.length, true); h.setUint16(28, 0, true);
+        var c = new DataView(new ArrayBuffer(46));
+        c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 10, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+        c.setUint16(12, hora, true); c.setUint16(14, dia, true); c.setUint32(16, it.crc, true);
+        c.setUint32(20, it.dados.length, true); c.setUint32(24, it.dados.length, true); c.setUint16(28, it.nome.length, true);
+        c.setUint16(30, 0, true); c.setUint16(32, 0, true); c.setUint16(34, 0, true); c.setUint16(36, 0, true);
+        c.setUint32(38, it.dir ? 0x10 : 0x20, true); c.setUint32(42, pos, true);
+        partes.push(h.buffer, it.nome, it.dados); central.push(c.buffer, it.nome);
+        pos += 30 + it.nome.length + it.dados.length;
+      });
+      var tam = central.reduce(function (a, x) { return a + (x.byteLength || x.length); }, 0), e = new DataView(new ArrayBuffer(22));
+      e.setUint32(0, 0x06054b50, true); e.setUint16(8, 2, true); e.setUint16(10, 2, true); e.setUint32(12, tam, true); e.setUint32(16, pos, true);
+      return new Blob(partes.concat(central, [e.buffer]), { type: "application/zip" });
+    });
+  }
+  function nomeZip() { return ULTIMO.nome.replace(/\.[a-z0-9]+$/i, "") + ".zip"; }
+  function baixar(blob, nome) {
+    var a = document.createElement("a"), url = URL.createObjectURL(blob);
+    a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
   function caixaEmail(cls) {
     if (!ULTIMO) return "";
-    var mb = ULTIMO.blob.size / 1048576;
+    var mb = ULTIMO.blob.size / 1048576, gif = /\.gif$/i.test(ULTIMO.nome);
     return '<div class="' + cls + '"><div class="em-k">Enviar por e-mail (Outlook)</div>' +
       '<label>Para<input id="emPara" type="email" placeholder="email@exemplo.com"></label>' +
       '<label>Assunto<input id="emAssunto" value="' + esc("Sua retrospectiva " + (W.A.anoRef || "") + (W.nome ? " · " + W.nome.trim().split(" ")[0] : "")) + '"></label>' +
       '<label>Texto<textarea id="emTexto" rows="6">' + esc(textoEmail()) + "</textarea></label>" +
       (mb > 10 ? '<p class="em-av">O anexo tem ' + mb.toFixed(1).replace(".", ",") + " MB. Muitos e-mails corporativos barram acima de 10 MB: se voltar, gere o MP4 leve ou o GIF.</p>" : "") +
-      '<div class="em-bts"><button type="button" id="emOutlook">Abrir no Outlook com o anexo</button><button type="button" id="emSem">Só abrir o e-mail (anexo à mão)</button>' + (navigator.canShare ? '<button type="button" id="emShare">Compartilhar…</button>' : "") + "</div>" +
+      (gif ? "" : '<label class="em-zip"><input type="checkbox" id="emZip" checked> Mandar o vídeo dentro de uma pasta compactada (.zip). Ajuda quando a empresa barra .mp4 solto.</label>') +
+      '<div class="em-bts"><button type="button" id="emOutlook">Abrir no Outlook com o anexo</button>' + (gif ? "" : '<button type="button" id="emBaixaZip">Baixar só o .zip</button>') + '<button type="button" id="emSem">Só abrir o e-mail (anexo à mão)</button>' + (navigator.canShare ? '<button type="button" id="emShare">Compartilhar…</button>' : "") + "</div>" +
       '<p class="em-st" id="emSt">"Abrir no Outlook" baixa um arquivo .eml: clique nele na barra de downloads e o Outlook abre um e-mail novo, já com o vídeo anexado. Confira e clique em Enviar.</p></div>';
   }
   function ligarEmail() {
@@ -1032,12 +1073,20 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
     $("emOutlook").addEventListener("click", function () {
       var d = dados(); if (!d) return;
       st.textContent = "Montando o e-mail com o anexo…";
-      montarEml(d.para, d.assunto, d.corpo, ULTIMO.blob, ULTIMO.nome).then(function (eml) {
-        var a = document.createElement("a"), url = URL.createObjectURL(eml);
-        a.href = url; a.download = ULTIMO.nome.replace(/\.[a-z0-9]+$/i, "") + ".eml"; document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
-        st.textContent = "Pronto: abra o arquivo .eml que baixou (barra de downloads). O Outlook abre o e-mail com o vídeo anexado" + (d.para ? " para " + d.para : "") + ". Se abrir em outro programa, clique com o botão direito no .eml → Abrir com → Outlook.";
+      var zip = $("emZip") && $("emZip").checked;
+      (zip ? montarZip(ULTIMO.blob, ULTIMO.nome) : Promise.resolve(ULTIMO.blob)).then(function (anexo) {
+        return montarEml(d.para, d.assunto, d.corpo, anexo, zip ? nomeZip() : ULTIMO.nome);
+      }).then(function (eml) {
+        baixar(eml, ULTIMO.nome.replace(/\.[a-z0-9]+$/i, "") + ".eml");
+        st.textContent = "Pronto: abra o arquivo .eml que baixou (barra de downloads). O Outlook abre o e-mail com " + (zip ? "a pasta .zip (com o vídeo dentro)" : "o vídeo") + " anexado" + (d.para ? " para " + d.para : "") + ". Se abrir em outro programa, clique com o botão direito no .eml → Abrir com → Outlook.";
       }).catch(function (e) { st.textContent = "Não consegui montar o e-mail (" + (e && e.message || e) + ")."; });
+    });
+    if ($("emBaixaZip")) $("emBaixaZip").addEventListener("click", function () {
+      st.textContent = "Montando o .zip…";
+      montarZip(ULTIMO.blob, ULTIMO.nome).then(function (z) {
+        baixar(z, nomeZip());
+        st.textContent = "Baixei " + nomeZip() + ": uma pasta compactada com o vídeo dentro. Dá para anexar no e-mail ou mandar como documento no WhatsApp; o cliente abre a pasta e assiste.";
+      }).catch(function (e) { st.textContent = "Não consegui montar o .zip (" + (e && e.message || e) + ")."; });
     });
     $("emSem").addEventListener("click", function () {
       var d = dados(); if (!d) return;
@@ -1136,7 +1185,7 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
         return '<div class="wr-cn' + (on ? "" : " off") + '"><label><input type="checkbox" data-cn="' + c.id + '"' + (on ? " checked" : "") + (c.id === "intro" || c.id === "fim" ? " disabled" : "") + "> " + esc(c.cap || (c.id === "intro" ? "Abertura" : "Encerramento")) + '</label><input class="wr-tx" data-tt="' + c.id + '" value="' + esc(o.t != null ? o.t : c.t) + '"><textarea class="wr-tx" data-ts="' + c.id + '" rows="2">' + esc(o.s != null ? o.s : c.s) + "</textarea></div>";
       }).join("") + '<button class="wr-btn" id="wrRest">Restaurar textos</button></div>' +
       '</aside><main class="wr-main"><div class="wr-stage"><canvas id="wrCv" width="1080" height="1920"></canvas></div>' +
-      '<div class="wr-ctl"><button class="wr-btn" id="wrPlay">▶ Assistir prévia</button><button class="wr-btn" id="wrLeve" title="540 × 960, bem mais leve (cerca de 1/3 do tamanho)">MP4 leve</button><button class="wr-btn" id="wrGif" title="Sem som, para quando o vídeo não vai">GIF</button><button class="wr-btn pri" id="wrGravar">Gerar vídeo (' + Math.round(dur) + " s)</button></div>" +
+      '<div class="wr-ctl"><button class="wr-btn" id="wrPlay">▶ Assistir prévia</button><button class="wr-btn" id="wrLeve" title="540 × 960, bem mais leve (cerca de 1/3 do tamanho)">MP4 leve</button><button class="wr-btn" id="wrGif" title="Sem som, para quando o vídeo não vai">GIF</button><select id="wrGifFps" class="wr-btn" title="O GIF vai até 50 quadros por segundo; mais quadros = mais fluido e mais pesado"><option value="50">GIF 50 fps</option><option value="25">GIF 25 fps</option><option value="8">GIF 8 fps (leve)</option></select><button class="wr-btn pri" id="wrGravar">Gerar vídeo (' + Math.round(dur) + " s)</button></div>" +
       '<p class="wr-meta" id="wrStatus">Prévia com som. "Gerar vídeo" monta o MP4 direto (1080 × 1920, H.264 + AAC), sem esperar o tempo real; deixe a aba aberta até terminar.</p><div id="wrRes"></div></main></div>';
     $("wrNome").addEventListener("input", function () { W.nome = this.value; quadro(); });
     $("wrAss").addEventListener("input", function () { W.assessor = this.value; quadro(); });
@@ -1254,14 +1303,14 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
     });
   }
   /* ---------- GIF (sem som), para quando o WhatsApp não aceita o vídeo ----------
-     Qualidade: 360x640 (1/3 exato do vídeo, redução em 2 passos), 8 fps, paleta própria de 256 cores por quadro
+     Qualidade: 360x640 (1/3 exato do vídeo, redução em 2 passos), até 50 fps (o máximo que o GIF toca; abaixo de 20 ms por quadro os navegadores desaceleram), paleta própria de 256 cores por quadro
      e só os pixels que mudaram (o resto fica transparente); quadros repetidos viram um quadro mais longo. */
   function gerarGif() {
     if (GERANDO || TOCANDO) return;
     var bt = $("wrGif"), txt = bt.textContent, st = $("wrStatus");
     GERANDO = true; bt.disabled = true;
     var fim = function (msg) { GERANDO = false; bt.disabled = false; bt.textContent = txt; if (msg) st.textContent = msg; };
-    var L = cenasAtivas(), tl = linhaDoTempo(L), dur = tl[tl.length - 1].b, fps = 8, N = Math.ceil(dur * fps), gw = 360, gh = 640, np = gw * gh;
+    var L = cenasAtivas(), tl = linhaDoTempo(L), dur = tl[tl.length - 1].b, fps = Math.min(50, +(($("wrGifFps") || {}).value) || 50), N = Math.ceil(dur * fps), gw = 360, gh = 640, np = gw * gh;
     var cv = document.createElement("canvas"); cv.width = VW; cv.height = VH;
     var ctx = cv.getContext("2d"), meio = document.createElement("canvas"); meio.width = VW / 2; meio.height = VH / 2;
     var mctx = meio.getContext("2d"), pq = document.createElement("canvas"); pq.width = gw; pq.height = gh;
@@ -1275,7 +1324,7 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
     var gif, k = 0, tela = new Uint8ClampedArray(np * 4), pend = null, msq = Math.round(1000 / fps), LIM = 16;
     function grava(p) { gif.writeFrame(p.idx, gw, gh, p.op); }
     try { gif = GIFENC.GIFEncoder(); } catch (e) { return fim("Não consegui gerar o GIF (" + (e && e.message || e) + ")."); }
-    st.textContent = "Gerando o GIF em alta (360 × 640, sem som)…";
+    st.textContent = "Gerando o GIF em alta (360 × 640, " + fps + " fps, sem som)…";
     (function passo() {
       try {
         var t0 = performance.now();
@@ -1306,7 +1355,7 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
         gif.finish();
         var blob = new Blob([gif.bytes()], { type: "image/gif" });
         mostrar(blob, "gif");
-        fim("GIF pronto: " + gw + " × " + gh + ", " + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB, sem som." + (blob.size > 8 * 1048576 ? " Ficou pesado: se o WhatsApp mandar como foto parada, tire cenas e gere de novo." : " No celular, envie pelo clipe → Galeria; colar ou mandar como documento vira foto ou arquivo."));
+        fim("GIF pronto: " + gw + " × " + gh + ", " + fps + " fps, " + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB, sem som." + (blob.size > 8 * 1048576 ? " Ficou pesado: se o WhatsApp ou o e-mail recusar, gere com 25 fps ou 8 fps." : " No celular, envie pelo clipe → Galeria; colar ou mandar como documento vira foto ou arquivo."));
       } catch (e) { console.error(e); fim("Não consegui gerar o GIF (" + (e && e.message || e) + ")."); }
     })();
   }
@@ -1416,7 +1465,7 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
       '<div class="lt-tom">Tom do vídeo: <b>' + PERFIS[au.k] + "</b>" + (au.v != null ? " · " + Math.round(au.v) + "% do CDI no ano" : "") + "</div>" +
       '<div class="lt-pj" id="wrPj"></div>' +
       '<label>Nome do assessor (aparece no fim do vídeo)<input id="wrAss" value="' + esc(W.assessor) + '"></label>' +
-      '<div class="lt-bts"><button class="lt-btn" id="wrPlay">▶ Prévia</button><button class="lt-btn pri" id="wrGravar">Gerar MP4</button><button class="lt-btn" id="wrLeve">MP4 leve</button><button class="lt-btn" id="wrGif">GIF (sem som)</button></div>' +
+      '<div class="lt-bts"><button class="lt-btn" id="wrPlay">▶ Prévia</button><button class="lt-btn pri" id="wrGravar">Gerar MP4</button><button class="lt-btn" id="wrLeve">MP4 leve</button><button class="lt-btn" id="wrGif">GIF (sem som)</button><select id="wrGifFps" class="lt-btn" title="O GIF vai até 50 quadros por segundo; mais quadros = mais fluido e mais pesado"><option value="50">50 fps (fluido)</option><option value="25">25 fps</option><option value="8">8 fps (leve)</option></select></div>' +
       '<p class="lt-st" id="wrStatus">MP4 em 1080 × 1920 (tela cheia no celular). Se o WhatsApp recusar, use o MP4 leve (540 × 960, bem menor) ou o GIF (sem som).</p><div id="wrRes"></div>' +
       '</div><div class="lt-stage"><canvas id="wrCv" width="1080" height="1920"></canvas></div></div>';
     $("wrNome").addEventListener("input", function () { W.nome = this.value; quadro(); });
