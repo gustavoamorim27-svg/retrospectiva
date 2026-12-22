@@ -1185,7 +1185,7 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
         return '<div class="wr-cn' + (on ? "" : " off") + '"><label><input type="checkbox" data-cn="' + c.id + '"' + (on ? " checked" : "") + (c.id === "intro" || c.id === "fim" ? " disabled" : "") + "> " + esc(c.cap || (c.id === "intro" ? "Abertura" : "Encerramento")) + '</label><input class="wr-tx" data-tt="' + c.id + '" value="' + esc(o.t != null ? o.t : c.t) + '"><textarea class="wr-tx" data-ts="' + c.id + '" rows="2">' + esc(o.s != null ? o.s : c.s) + "</textarea></div>";
       }).join("") + '<button class="wr-btn" id="wrRest">Restaurar textos</button></div>' +
       '</aside><main class="wr-main"><div class="wr-stage"><canvas id="wrCv" width="1080" height="1920"></canvas></div>' +
-      '<div class="wr-ctl"><button class="wr-btn" id="wrPlay">▶ Assistir prévia</button><button class="wr-btn" id="wrLeve" title="540 × 960, bem mais leve (cerca de 1/3 do tamanho)">MP4 leve</button><button class="wr-btn" id="wrGif" title="Sem som, para quando o vídeo não vai">GIF</button><select id="wrGifFps" class="wr-btn" title="O GIF vai até 50 quadros por segundo; mais quadros = mais fluido e mais pesado"><option value="50">GIF 50 fps</option><option value="25">GIF 25 fps</option><option value="8">GIF 8 fps (leve)</option></select><button class="wr-btn pri" id="wrGravar">Gerar vídeo (' + Math.round(dur) + " s)</button></div>" +
+      '<div class="wr-ctl"><button class="wr-btn" id="wrPlay">▶ Assistir prévia</button><button class="wr-btn" id="wrLeve" title="540 × 960, bem mais leve (cerca de 1/3 do tamanho)">MP4 leve</button><button class="wr-btn" id="wrGif" title="Sem som, para quando o vídeo não vai">GIF</button><select id="wrGifQ" class="wr-btn" title="Qualidade do GIF: mais resolução e mais quadros = mais nítido e fluido, e mais pesado"><option value="540x25">Alta · 540×960 · 25 fps</option><option value="540x50">Alta · 540×960 · 50 fps (pesado)</option><option value="360x25">Média · 360×640 · 25 fps</option><option value="360x8">Leve · 360×640 · 8 fps</option></select><button class="wr-btn pri" id="wrGravar">Gerar vídeo (' + Math.round(dur) + " s)</button></div>" +
       '<p class="wr-meta" id="wrStatus">Prévia com som. "Gerar vídeo" monta o MP4 direto (1080 × 1920, H.264 + AAC), sem esperar o tempo real; deixe a aba aberta até terminar.</p><div id="wrRes"></div></main></div>';
     $("wrNome").addEventListener("input", function () { W.nome = this.value; quadro(); });
     $("wrAss").addEventListener("input", function () { W.assessor = this.value; quadro(); });
@@ -1303,14 +1303,14 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
     });
   }
   /* ---------- GIF (sem som), para quando o WhatsApp não aceita o vídeo ----------
-     Qualidade: 360x640 (1/3 exato do vídeo, redução em 2 passos), até 50 fps (o máximo que o GIF toca; abaixo de 20 ms por quadro os navegadores desaceleram), paleta própria de 256 cores por quadro
+     Qualidade: 540x960 (metade exata do vídeo) ou 360x640, até 50 fps (o máximo que o GIF toca; abaixo de 20 ms por quadro os navegadores desaceleram), paleta própria de 256 cores por quadro
      e só os pixels que mudaram (o resto fica transparente); quadros repetidos viram um quadro mais longo. */
   function gerarGif() {
     if (GERANDO || TOCANDO) return;
     var bt = $("wrGif"), txt = bt.textContent, st = $("wrStatus");
     GERANDO = true; bt.disabled = true;
     var fim = function (msg) { GERANDO = false; bt.disabled = false; bt.textContent = txt; if (msg) st.textContent = msg; };
-    var L = cenasAtivas(), tl = linhaDoTempo(L), dur = tl[tl.length - 1].b, fps = Math.min(50, +(($("wrGifFps") || {}).value) || 50), N = Math.ceil(dur * fps), gw = 360, gh = 640, np = gw * gh;
+    var L = cenasAtivas(), tl = linhaDoTempo(L), dur = tl[tl.length - 1].b, q = String(($("wrGifQ") || {}).value || "540x25").split("x"), fps = Math.min(50, +q[1] || 25), N = Math.ceil(dur * fps), gw = +q[0] === 360 ? 360 : 540, gh = gw === 540 ? 960 : 640, np = gw * gh;
     var cv = document.createElement("canvas"); cv.width = VW; cv.height = VH;
     var ctx = cv.getContext("2d"), meio = document.createElement("canvas"); meio.width = VW / 2; meio.height = VH / 2;
     var mctx = meio.getContext("2d"), pq = document.createElement("canvas"); pq.width = gw; pq.height = gh;
@@ -1318,13 +1318,13 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
     mctx.imageSmoothingEnabled = pctx.imageSmoothingEnabled = true; mctx.imageSmoothingQuality = pctx.imageSmoothingQuality = "high";
     function quadroPeq(t) {
       desenhar(ctx, W, L, tl, Math.min(dur - 0.001, t));
-      mctx.drawImage(cv, 0, 0, meio.width, meio.height); pctx.drawImage(meio, 0, 0, gw, gh);
+      mctx.drawImage(cv, 0, 0, meio.width, meio.height); pctx.drawImage(meio, 0, 0, gw, gh); /* 540: cópia 1:1 da metade */
       return pctx.getImageData(0, 0, gw, gh).data;
     }
     var gif, k = 0, tela = new Uint8ClampedArray(np * 4), pend = null, msq = Math.round(1000 / fps), LIM = 16;
     function grava(p) { gif.writeFrame(p.idx, gw, gh, p.op); }
     try { gif = GIFENC.GIFEncoder(); } catch (e) { return fim("Não consegui gerar o GIF (" + (e && e.message || e) + ")."); }
-    st.textContent = "Gerando o GIF em alta (360 × 640, " + fps + " fps, sem som)…";
+    st.textContent = "Gerando o GIF (" + gw + " × " + gh + ", " + fps + " fps, sem som)…";
     (function passo() {
       try {
         var t0 = performance.now();
@@ -1355,7 +1355,7 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
         gif.finish();
         var blob = new Blob([gif.bytes()], { type: "image/gif" });
         mostrar(blob, "gif");
-        fim("GIF pronto: " + gw + " × " + gh + ", " + fps + " fps, " + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB, sem som." + (blob.size > 8 * 1048576 ? " Ficou pesado: se o WhatsApp ou o e-mail recusar, gere com 25 fps ou 8 fps." : " No celular, envie pelo clipe → Galeria; colar ou mandar como documento vira foto ou arquivo."));
+        fim("GIF pronto: " + gw + " × " + gh + ", " + fps + " fps, " + (blob.size / 1048576).toFixed(1).replace(".", ",") + " MB, sem som." + (blob.size > 8 * 1048576 ? " Ficou pesado: se o WhatsApp ou o e-mail recusar, escolha uma qualidade menor (Média ou Leve) e gere de novo." : " No celular, envie pelo clipe → Galeria; colar ou mandar como documento vira foto ou arquivo."));
       } catch (e) { console.error(e); fim("Não consegui gerar o GIF (" + (e && e.message || e) + ")."); }
     })();
   }
@@ -1465,7 +1465,7 @@ var GIFENC=function(){var t={},e=Object.defineProperty;e(t,"__esModule",{value:!
       '<div class="lt-tom">Tom do vídeo: <b>' + PERFIS[au.k] + "</b>" + (au.v != null ? " · " + Math.round(au.v) + "% do CDI no ano" : "") + "</div>" +
       '<div class="lt-pj" id="wrPj"></div>' +
       '<label>Nome do assessor (aparece no fim do vídeo)<input id="wrAss" value="' + esc(W.assessor) + '"></label>' +
-      '<div class="lt-bts"><button class="lt-btn" id="wrPlay">▶ Prévia</button><button class="lt-btn pri" id="wrGravar">Gerar MP4</button><button class="lt-btn" id="wrLeve">MP4 leve</button><button class="lt-btn" id="wrGif">GIF (sem som)</button><select id="wrGifFps" class="lt-btn" title="O GIF vai até 50 quadros por segundo; mais quadros = mais fluido e mais pesado"><option value="50">50 fps (fluido)</option><option value="25">25 fps</option><option value="8">8 fps (leve)</option></select></div>' +
+      '<div class="lt-bts"><button class="lt-btn" id="wrPlay">▶ Prévia</button><button class="lt-btn pri" id="wrGravar">Gerar MP4</button><button class="lt-btn" id="wrLeve">MP4 leve</button><button class="lt-btn" id="wrGif">GIF (sem som)</button><select id="wrGifQ" class="lt-btn" title="Qualidade do GIF: mais resolução e mais quadros = mais nítido e fluido, e mais pesado"><option value="540x25">Alta · 540×960 · 25 fps</option><option value="540x50">Alta · 540×960 · 50 fps (pesado)</option><option value="360x25">Média · 360×640 · 25 fps</option><option value="360x8">Leve · 360×640 · 8 fps</option></select></div>' +
       '<p class="lt-st" id="wrStatus">MP4 em 1080 × 1920 (tela cheia no celular). Se o WhatsApp recusar, use o MP4 leve (540 × 960, bem menor) ou o GIF (sem som).</p><div id="wrRes"></div>' +
       '</div><div class="lt-stage"><canvas id="wrCv" width="1080" height="1920"></canvas></div></div>';
     $("wrNome").addEventListener("input", function () { W.nome = this.value; quadro(); });
